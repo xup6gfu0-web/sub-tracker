@@ -1,4 +1,4 @@
-const CACHE='subscription-ledger:'+self.registration.scope+':v1';
+const CACHE='subscription-ledger:'+self.registration.scope+':v2';
 const PREFIX='subscription-ledger:'+self.registration.scope+':';
 const SHELL=['./','./index.html','./app.js','./core.js','./drive.js','./styles.css','./manifest.webmanifest','./icons/icon.svg','./icons/icon-192.png','./icons/icon-512.png'];
 const FILES=new Set(SHELL.map(path=>new URL(path,self.registration.scope).href));

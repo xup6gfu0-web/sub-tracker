@@ -1,4 +1,4 @@
-import {CURRENCIES,RATES,CATEGORIES,CYCLES,PAYMENTS,ICONS,TEMPLATES,ACTIONS,uid,pad,today,addDays,addMonths,monthStart,weekday,nextCharge,isActive,twd,yearly,charges,fresh,safeURL,normalizeData,normalizeItem} from './core.js';
+import {CURRENCIES,RATES,CATEGORIES,CYCLES,PAYMENTS,ICONS,TEMPLATES,ACTIONS,uid,pad,today,addDays,addMonths,monthStart,weekday,nextCharge,isActive,twd,yearly,charges,fresh,safeURL,normalizeData,normalizeItem,normalizeCard,cardBills,closingFor,dueFor,CARD_PAYMENT,MAX_CARDS} from './core.js';
 import {createDrive,syncChoice} from './drive.js';
 
 const KEY='subscription-ledger/v1/', stateKey=KEY+'state', configKey=KEY+'settings', recoveryKey=KEY+'recovery';
@@ -15,7 +15,7 @@ let {data,pending,invalid}=readState();
 let settings={clientId:'',device:'',account:'',...get(configKey,{})};
 const f=$('item-form'), field=n=>f.elements.namedItem(n);
 const drive=createDrive();
-let filter='', period='monthly', currentMonth=monthStart(today()), editId=null, editBase='', stateLabel='未連線', note='', timer, toastTimer, running=false, resync=false, verified=-1;
+let editCardId=null, filter='', period='monthly', currentMonth=monthStart(today()), editId=null, editBase='', stateLabel='未連線', note='', timer, toastTimer, running=false, resync=false, verified=-1;
 const money=(n,code='TWD')=>code==='TWD'?'NT$'+new Intl.NumberFormat('zh-TW',{maximumFractionDigits:2}).format(n):new Intl.NumberFormat('zh-TW',{style:'currency',currency:code,currencyDisplay:'symbol',maximumFractionDigits:code==='JPY'?0:2}).format(n);
 const taiwan=n=>money(n,'TWD');
 const dateLabel=d=>d.replaceAll('-','/');
@@ -121,6 +121,20 @@ function rowCharge(c,withDate=false){
  content.append(el('strong',c.item.name),el('span',((withDate?dateShort(c.date)+' · ':'')+money(c.item.amount,c.item.currency)),'sub'));
  row.append(content,el('strong',taiwan(c.twd),'amount'));return row;
 }
+const cardOf=id=>id?data.cards.find(c=>c.id===id):null;
+const paymentLabel=x=>x.payment+(cardOf(x.cardId)?' · '+cardOf(x.cardId).name:'');
+const cardRule=c=>'每月 '+c.closingDay+' 日結帳 · '+c.dueDay+' 日繳款截止';
+function billRow(b){
+ const row=el('div',null,'charge-row due-row'), content=el('div');
+ content.append(el('strong','💳 '+b.card.name+' 繳款截止'),el('span',dateShort(b.due)+' · '+(b.charges.length?'含 '+b.charges.length+' 筆訂閱':'這期沒有記在這張卡的訂閱'),'sub'));
+ row.append(content,el('strong',b.charges.length?taiwan(b.total):'—','amount'));return row;
+}
+function billDetail(b){
+ const box=el('section',null,'bill');
+ box.append(billRow(b),el('p','結帳日 '+dateLabel(b.closing)+'，帳單期間 '+dateShort(b.periodStart)+'–'+dateShort(b.closing)+'。只算這裡記錄的訂閱，實際卡費以銀行帳單為準。','hint'));
+ if(b.charges.length)box.append(...b.charges.map(c=>rowCharge(c,true)));
+ return box;
+}
 function itemArtwork(x){
  const icon=el('span',x.icon,'item-icon '+categoryColor(x.category));icon.setAttribute('aria-hidden','true');
  if(x.image){
@@ -136,7 +150,7 @@ function itemCard(x){
  left.append(itemArtwork(x),name);top.append(left,tag(x.category,categoryColor(x.category)));card.append(top);
  const details=el('div',null,'item-details');
  details.append(el('span',active?(x.trial&&x.trialEnd>today()?'試用中 · ':'')+(next?'下次 '+dateShort(next):'無預計扣款'):'已暫停'),el('span','月均 '+taiwan(yearly(x,data.rates)/12)));
- if(x.payment)details.append(el('span',x.payment));card.append(details);
+ if(x.payment)details.append(el('span',paymentLabel(x)));card.append(details);
  const actions=el('div',null,'row compact');
  actions.append(button('編輯','mini',()=>openEditor(x)),button(active?'暫停':'恢復','mini',()=>changePause(x.id)),button('刪除','mini danger',()=>removeItem(x.id)));
  if(x.cancel){
@@ -159,6 +173,8 @@ function renderOverview(){
   ['本月訂閱費用',taiwan(actual),'依各日期的預估扣款','sun','04']
  ].map(([label,value,hint,c,no])=>{const a=el('article',null,'card stat '+c);a.append(el('span',no,'stat-no'),el('h2',label),el('p',value,'stat-number'),el('p',hint,'sub'));return a;}));
  const near=charges(items,data.rates,now,addDays(now,29));
+ const dues=cardBills(data.subscriptions,data.cards,data.rates,now,addDays(now,29));
+ $('card-dues').hidden=!dues.length;$('card-due-list').replaceChildren(...dues.map(billRow));
  $('upcoming').replaceChildren(...(near.length?near.map(c=>rowCharge(c,true)):[blank('↗','近期沒有扣款','接下來 30 天沒有預估扣款。')]));
  $('count').textContent=items.length+' 項';
  $('list').replaceChildren(...(items.length?items.map(itemCard):[blank('＋',filter?'此分類尚無訂閱':'還沒有訂閱','用「新增訂閱」開始記錄你的固定支出。')]));
@@ -167,19 +183,30 @@ function renderCalendar(){
  const from=currentMonth, end=addDays(addMonths(from,1),-1);
  const entries=charges(data.subscriptions,data.rates,from,end), grouped=new Map();
  for(const c of entries){if(!grouped.has(c.date))grouped.set(c.date,[]);grouped.get(c.date).push(c);}
+ const bills=cardBills(data.subscriptions,data.cards,data.rates,from,end), dueOn=new Map();
+ for(const b of bills){if(!dueOn.has(b.due))dueOn.set(b.due,[]);dueOn.get(b.due).push(b);}
  $('current-month').textContent=from.slice(0,4)+' 年 '+from.slice(5,7)+' 月';
- $('month-total').textContent='本月扣款合計 '+taiwan(entries.reduce((n,c)=>n+c.twd,0));
+ $('month-total').textContent='本月扣款合計 '+taiwan(entries.reduce((n,c)=>n+c.twd,0))+(bills.length?' · 卡費繳款截止 '+bills.length+' 筆':'');
  const grid=$('calendar-grid'), lead=weekday(from), cells=[];
  for(const d of ['日','一','二','三','四','五','六'])cells.push(el('div',d,'weekday'));
  for(let i=0;i<42;i++){
-  const d=addDays(from,i-lead), contents=grouped.get(d)||[];
+  const d=addDays(from,i-lead), contents=grouped.get(d)||[], due=dueOn.get(d)||[];
   const cell=el('div',null,'day'+(!d.startsWith(from.slice(0,7))?' out':'')+(d===today()?' today':''));
-  if(contents.length){
-   const b=el('button',null,'day-button');b.type='button';b.setAttribute('aria-label',dateLabel(d)+'，'+contents.length+' 筆扣款');
+  if(contents.length||due.length){
+   const b=el('button',null,'day-button');b.type='button';b.setAttribute('aria-label',dateLabel(d)+'，'+[contents.length?contents.length+' 筆扣款':'',due.length?due.map(x=>x.card.name).join('、')+' 繳款截止':''].filter(Boolean).join('，'));
    b.append(el('span',Number(d.slice(8)),'date'));
-   for(const c of contents.slice(0,2))b.append(el('span',c.item.name+' · '+taiwan(c.twd),'day-item '+categoryColor(c.item.category)));
-   if(contents.length>2)b.append(el('span','＋'+(contents.length-2),'day-more'));
-   b.onclick=()=>{ $('day-title').textContent=dateLabel(d)+' 扣款明細';const sum=el('p','合計 '+taiwan(contents.reduce((n,c)=>n+c.twd,0)),'calc-preview');$('day-data').replaceChildren(sum,...contents.map(c=>rowCharge(c)));$('day-dialog').showModal(); };
+   const marks=[...due.map(x=>el('span','💳 '+x.card.name+' 截止','day-item due')),...contents.map(c=>el('span',c.item.name+' · '+taiwan(c.twd),'day-item '+categoryColor(c.item.category)))];
+   b.append(...marks.slice(0,2));
+   if(marks.length>2)b.append(el('span','＋'+(marks.length-2),'day-more'));
+   b.onclick=()=>{
+    $('day-title').textContent=dateLabel(d)+(contents.length?' 扣款明細':' 卡費繳款截止');
+    const parts=due.map(billDetail);
+    if(contents.length){
+     if(due.length)parts.push(el('h3','當天扣款','day-section'));
+     parts.push(el('p','合計 '+taiwan(contents.reduce((n,c)=>n+c.twd,0)),'calc-preview'),...contents.map(c=>rowCharge(c)));
+    }
+    $('day-data').replaceChildren(...parts);$('day-dialog').showModal();
+   };
    cell.append(b);
   }else cell.append(el('span',Number(d.slice(8)),'date'));
   cells.push(cell);
@@ -202,7 +229,7 @@ function renderHistory(){
 }
 const labels={name:'服務名稱',icon:'圖示',image:'圖片網址',category:'分類',price:'扣款金額',cycle:'週期',start:'起始日',trial:'試用期',payment:'付款方式',cancel:'退訂連結',active:'狀態'};
 function values(x){
- return !x?{}:{name:x.name, icon:x.icon,image:x.image,category:x.category,price:money(x.amount,x.currency)+' '+x.currency,cycle:CYCLES[x.cycle],start:x.start,trial:x.trial?'至 '+x.trialEnd+' 首次扣款':'無試用',payment:x.payment,cancel:x.cancel,active:isActive(x)?'使用中':'暫停'};
+ return !x?{}:{name:x.name, icon:x.icon,image:x.image,category:x.category,price:money(x.amount,x.currency)+' '+x.currency,cycle:CYCLES[x.cycle],start:x.start,trial:x.trial?'至 '+x.trialEnd+' 首次扣款':'無試用',payment:paymentLabel(x),cancel:x.cancel,active:isActive(x)?'使用中':'暫停'};
 }
 function diff(a,b){
  const x=values(a),y=values(b);
@@ -214,12 +241,22 @@ function readForm(){
   id:editId||'draft',name:field('name').value, icon:field('icon').value,image:field('image').value.trim(),
   category:field('category').value,amount:field('amount').value===''?NaN:Number(field('amount').value),currency:field('currency').value,
   cycle:field('cycle').value,start:field('start').value,trial:field('trial').checked,trialEnd:field('trialEnd').value,
-  payment:field('payment').value,cancel:field('cancel').value.trim(),pauses:x?.pauses||[]
+  payment:field('payment').value,cardId:cardOf(field('cardId').value)?field('cardId').value:'',cancel:field('cancel').value.trim(),pauses:x?.pauses||[]
  });
+}
+function fillCardChoices(selected=''){
+ fill(field('cardId'),[['','未指定哪一張'],...data.cards.map(c=>[c.id,c.name])]);
+ field('cardId').value=data.cards.some(c=>c.id===selected)?selected:'';
+ field('cardId').disabled=!data.cards.length;
+ $('card-hint').textContent=data.cards.length?'會在扣款月曆標出這筆落在哪一期卡費。':'還沒有信用卡。到「設定」新增卡片的結帳日和繳款截止日後，就能在這裡選。';
 }
 function calcForm(){
  $('trial-row').hidden=!field('trial').checked;field('trialEnd').required=field('trial').checked;
- try{const x=readForm(), date=nextCharge(x);$('calc-preview').textContent='下次扣款：'+(date?dateLabel(date):'暫停中')+' · 月均約 '+taiwan(yearly(x,data.rates)/12);}
+ $('card-row').hidden=field('payment').value!==CARD_PAYMENT;
+ try{
+  const x=readForm(), date=nextCharge(x), card=cardOf(x.cardId);
+  $('calc-preview').textContent='下次扣款：'+(date?dateLabel(date):'暫停中')+' · 月均約 '+taiwan(yearly(x,data.rates)/12)+(date&&card?' · 算進 '+card.name+' '+dateLabel(dueFor(card,closingFor(card,date)))+' 截止的卡費':'');
+ }
  catch{$('calc-preview').textContent='填齊名稱、金額及起始日後，會顯示預估下次扣款與月均金額。';}
 }
 function renderTemplates(){
@@ -233,7 +270,8 @@ function openEditor(x=null){
  editId=x?.id??null;editBase=x?JSON.stringify(x):'';
  $('edit-title').textContent=x?'編輯訂閱':'新增訂閱';$('templates').hidden=!!x;
  f.reset();$('form-error').textContent='';$('template-query').value='';
- const values=x||{name:'',icon:ICONS[0],image:'',category:CATEGORIES[0],amount:'',currency:'TWD',cycle:'monthly',start:today(),trial:false,trialEnd:'',payment:'',cancel:''};
+ const values=x||{name:'',icon:ICONS[0],image:'',category:CATEGORIES[0],amount:'',currency:'TWD',cycle:'monthly',start:today(),trial:false,trialEnd:'',payment:'',cardId:'',cancel:''};
+ fillCardChoices(values.cardId);
  for(const n of ['name','icon','image','category','amount','currency','cycle','start','trialEnd','payment','cancel'])field(n).value=values[n];
  field('trial').checked=values.trial;renderTemplates();calcForm();$('editor').showModal();
 }
@@ -257,7 +295,36 @@ async function removeItem(id){
  if(!data.subscriptions.some(z=>z.id===id))return;
  data={...data,subscriptions:data.subscriptions.filter(z=>z.id!==id)};log('delete',x.name,diff(x,null));toast('已刪除訂閱。');
 }
+function renderCards(){
+ $('card-list').replaceChildren(...data.cards.map(c=>{
+  const used=data.subscriptions.filter(x=>x.cardId===c.id).length, row=el('div',null,'card-entry'), text=el('div');
+  text.append(el('strong','💳 '+c.name),el('span',cardRule(c)+' · 綁定 '+used+' 筆訂閱','sub'));
+  const actions=el('div',null,'row compact');actions.append(button('編輯','mini',()=>editCard(c)),button('刪除','mini danger',()=>removeCard(c.id)));
+  row.append(text,actions);return row;
+ }));
+ $('card-save').disabled=!editCardId&&data.cards.length>=MAX_CARDS;
+}
+function resetCardForm(){
+ editCardId=null;$('card-name').value='';$('card-closing').value='1';$('card-due').value='15';
+ $('card-save').textContent='新增信用卡';$('card-cancel').hidden=true;
+}
+function editCard(c){
+ editCardId=c.id;$('card-name').value=c.name;$('card-closing').value=String(c.closingDay);$('card-due').value=String(c.dueDay);
+ $('card-save').textContent='儲存變更';$('card-cancel').hidden=false;$('card-name').focus();
+}
+async function removeCard(id){
+ const c=data.cards.find(z=>z.id===id);if(!c)return;
+ const used=data.subscriptions.filter(x=>x.cardId===id);
+ if(!await confirmAction('刪除這張信用卡？','「'+c.name+'」會從繳款截止日移除。'+(used.length?used.length+' 筆訂閱仍記為信用卡付款，但會改成未指定哪一張。':''),'刪除'))return;
+ if(!data.cards.some(z=>z.id===id))return;
+ const changes=[{label:'信用卡',before:c.name+'（'+cardRule(c)+'）',after:''}];
+ if(used.length)changes.push({label:'綁定的訂閱',before:used.map(x=>x.name).join('、').slice(0,4000),after:'未指定哪一張'});
+ data={...data,cards:data.cards.filter(z=>z.id!==id),subscriptions:data.subscriptions.map(x=>x.cardId===id?{...x,cardId:''}:x)};
+ if(editCardId===id)resetCardForm();
+ log('settings','信用卡：'+c.name,changes);toast('已刪除信用卡。');
+}
 function renderSettings(){
+ renderCards();
  for(const c of CURRENCIES.slice(1)){const i=$('rate-'+c);if(document.activeElement!==i)i.value=data.rates[c];}
  const recovery=$('recovery');recovery.hidden=!get(recoveryKey,null);
 }
@@ -316,6 +383,25 @@ $('cloud-settings').onsubmit=e=>{
 };
 $('top-connect').onclick=()=>drive.authorized()?syncNow():connect();$('connect').onclick=connect;$('sync').onclick=syncNow;
 $('disconnect').onclick=()=>{drive.disconnect();clearTimeout(timer);showStatus('未連線','已中斷這個分頁的授權，不影響既有本機及雲端資料。');};
+const dayChoices=Array.from({length:31},(_,i)=>[String(i+1),'每月 '+(i+1)+' 日']);
+fill($('card-closing'),dayChoices);fill($('card-due'),dayChoices);resetCardForm();
+$('card-cancel').onclick=resetCardForm;
+$('card-form').onsubmit=e=>{
+ e.preventDefault();
+ try{
+  const old=editCardId?data.cards.find(c=>c.id===editCardId):null;
+  if(editCardId&&!old){resetCardForm();throw new Error('這張卡剛在其他分頁或裝置被刪除。');}
+  if(!old&&data.cards.length>=MAX_CARDS)throw new Error('最多記錄 '+MAX_CARDS+' 張信用卡。');
+  const c=normalizeCard({id:old?.id||uid(),name:$('card-name').value,closingDay:Number($('card-closing').value),dueDay:Number($('card-due').value)});
+  if(old){
+   const changes=[['卡片名稱','name',v=>v],['結帳日','closingDay',v=>'每月 '+v+' 日'],['繳款截止日','dueDay',v=>'每月 '+v+' 日']].filter(([,k])=>old[k]!==c[k]).map(([label,k,show])=>({label,before:show(old[k]),after:show(c[k])}));
+   if(!changes.length){resetCardForm();return;}
+   data={...data,cards:data.cards.map(z=>z.id===c.id?c:z)};resetCardForm();log('settings','信用卡：'+c.name,changes);toast('已更新信用卡。');
+  }else{
+   data={...data,cards:[...data.cards,c]};resetCardForm();log('settings','信用卡：'+c.name,[{label:'新增信用卡',before:'',after:c.name+'（'+cardRule(c)+'）'}]);toast('已新增信用卡。編輯訂閱時可以指定這張卡。');
+  }
+ }catch(err){toast(err.message);}
+};
 $('rates-form').onsubmit=e=>{
  e.preventDefault();
  const rates={...data.rates}, changes=[];

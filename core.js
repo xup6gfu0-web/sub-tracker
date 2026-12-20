@@ -58,12 +58,52 @@ export const yearly = (item,rates) => twd(item,rates)*(item.cycle==='weekly'?52:
 export function charges(items,rates,from,to){
  return items.flatMap(item=>datesBetween(item,from,to).map(date=>({item,date,twd:twd(item,rates)}))).sort((a,b)=>a.date.localeCompare(b.date)||a.item.name.localeCompare(b.item.name,'zh-Hant'));
 }
-export const fresh = () => ({schemaVersion:1,updatedAt:'1970-01-01T00:00:00.000Z',subscriptions:[],history:[],rates:{...RATES}});
+export const fresh = () => ({schemaVersion:1,updatedAt:'1970-01-01T00:00:00.000Z',subscriptions:[],cards:[],history:[],rates:{...RATES}});
+// 信用卡繳款截止日：結帳日當天（含）以前的扣款列入該期帳單，繳款截止日在結帳日之後。
+// 月份沒有那一天（例如 31 日遇到 2 月）就用該月最後一天。
+export const CARD_PAYMENT = '信用卡';
+export const MAX_CARDS = 30;
+export function dayOfMonth(ym,day){
+ const y=Number(ym.slice(0,4)), m=Number(ym.slice(5,7))-1;
+ return ym+'-'+pad(Math.min(day,new Date(Date.UTC(y,m+1,0)).getUTCDate()));
+}
+const shiftMonth = (ym,n) => addMonths(ym+'-01',n).slice(0,7);
+export function closingFor(card,date){
+ const c=dayOfMonth(date.slice(0,7),card.closingDay);
+ return date<=c?c:dayOfMonth(shiftMonth(date.slice(0,7),1),card.closingDay);
+}
+export function dueFor(card,closing){
+ // 截止日（每月幾日）大於結帳日就在同月，否則在下個月；小月被壓到月底而不晚於結帳日時，順延一天。
+ const ym=card.dueDay>card.closingDay?closing.slice(0,7):shiftMonth(closing.slice(0,7),1);
+ const d=dayOfMonth(ym,card.dueDay);
+ return d>closing?d:addDays(closing,1);
+}
+export function cardBills(items,cards,rates,from,to){
+ const bills=[];
+ for(const card of cards){
+  const mine=items.filter(x=>x.cardId===card.id);
+  for(let ym=shiftMonth(from.slice(0,7),-2);ym<=to.slice(0,7);ym=shiftMonth(ym,1)){
+   const closing=dayOfMonth(ym,card.closingDay), due=dueFor(card,closing);
+   if(due<from||due>to)continue;
+   const periodStart=addDays(dayOfMonth(shiftMonth(ym,-1),card.closingDay),1);
+   const list=charges(mine,rates,periodStart,closing);
+   bills.push({card,closing,due,periodStart,charges:list,total:list.reduce((n,c)=>n+c.twd,0)});
+  }
+ }
+ return bills.sort((a,b)=>a.due.localeCompare(b.due)||a.card.name.localeCompare(b.card.name,'zh-Hant'));
+}
 export const safeURL = u => {try{const x=new URL(u);return x.protocol==='https:'||x.protocol==='http:'?x.href:'';}catch{return '';}};
 function check(ok,message){if(!ok)throw new Error(message);}
 const shortString = (x,n) => typeof x==='string' && x.length<=n;
 const validTime = t => typeof t==='string' && /^\d{4}-\d{2}-\d{2}T/.test(t) && Number.isFinite(Date.parse(t));
-export const ACTIONS = {create:'新增',edit:'修改',pause:'暫停',resume:'恢復',delete:'刪除',import:'匯入備份',settings:'調整匯率'};
+export const ACTIONS = {create:'新增',edit:'修改',pause:'暫停',resume:'恢復',delete:'刪除',import:'匯入備份',settings:'調整設定'};
+const validDay = d => Number.isInteger(d)&&d>=1&&d<=31;
+export function normalizeCard(x){
+ check(x&&typeof x==='object','信用卡格式不正確。');
+ check(shortString(x.id,100)&&x.id&&shortString(x.name,40)&&x.name.trim(),'請填寫信用卡名稱（40 字以內）。');
+ check(validDay(x.closingDay)&&validDay(x.dueDay),'結帳日與繳款截止日要是每月 1 到 31 日。');
+ return {id:x.id,name:x.name.trim(),closingDay:x.closingDay,dueDay:x.dueDay};
+}
 export function normalizeItem(x){
  check(x&&typeof x==='object','訂閱格式不正確。');
  check(shortString(x.id,100)&&x.id && shortString(x.name,90)&&x.name.trim(),'缺少訂閱名稱或識別碼。');
@@ -74,11 +114,15 @@ export function normalizeItem(x){
  check(Array.isArray(pauses)&&pauses.every((p,i)=>p&&validDate(p.from)&&(p.until===null?i===pauses.length-1:(validDate(p.until)&&p.until>=p.from))&&(!i||(pauses[i-1]?.until&&p.from>=pauses[i-1].until))),'暫停期間不正確。');
  const image=x.image?safeURL(x.image):'', cancel=x.cancel?safeURL(x.cancel):'';
  check((!x.image || image)&&(!x.cancel || cancel)&&image.length<=2048&&cancel.length<=2048,'請使用有效的 HTTP 或 HTTPS 網址。');
- return {id:x.id,name:x.name.trim(),icon:ICONS.includes(x.icon)?x.icon:ICONS[0],image,category:x.category,amount:x.amount,currency:x.currency,cycle:x.cycle,start:x.start,trial:!!x.trial,trialEnd:x.trial?x.trialEnd:'',payment:PAYMENTS.includes(x.payment)?x.payment:'',cancel,pauses:pauses.map(p=>({from:p.from,until:p.until}))};
+ return {id:x.id,name:x.name.trim(),icon:ICONS.includes(x.icon)?x.icon:ICONS[0],image,category:x.category,amount:x.amount,currency:x.currency,cycle:x.cycle,start:x.start,trial:!!x.trial,trialEnd:x.trial?x.trialEnd:'',payment:PAYMENTS.includes(x.payment)?x.payment:'',cardId:x.payment===CARD_PAYMENT&&shortString(x.cardId,100)?x.cardId:'',cancel,pauses:pauses.map(p=>({from:p.from,until:p.until}))};
 }
 export function normalizeData(x){
  check(x&&x.schemaVersion===1&&validTime(x.updatedAt)&&Array.isArray(x.subscriptions)&&Array.isArray(x.history),'不是支援的訂閱備份（格式版本 1）。');
- const subscriptions=x.subscriptions.map(normalizeItem), ids=new Set(subscriptions.map(y=>y.id));
+ const rawCards=x.cards??[];
+ check(Array.isArray(rawCards)&&rawCards.length<=MAX_CARDS,'備份內的信用卡資料不正確。');
+ const cards=rawCards.map(normalizeCard), cardIds=new Set(cards.map(c=>c.id));
+ check(cardIds.size===cards.length,'備份內有重複的信用卡識別碼。');
+ const subscriptions=x.subscriptions.map(normalizeItem).map(y=>y.cardId&&!cardIds.has(y.cardId)?{...y,cardId:''}:y), ids=new Set(subscriptions.map(y=>y.id));
  check(ids.size===subscriptions.length,'備份內有重複的訂閱識別碼。');
  const rates={...RATES,...(x.rates??{})};
  for(const c of CURRENCIES)check(typeof rates[c]==='number'&&Number.isFinite(rates[c])&&rates[c]>0&&rates[c]<=1e6,'備份內有無效的匯率。');
@@ -88,5 +132,5 @@ export function normalizeData(x){
    check(c&&shortString(c.label,120)&&shortString(c.before,4096)&&shortString(c.after,4096),'備份內有無效的異動明細。');return {label:c.label,before:c.before,after:c.after};
   })};
  });
- return {schemaVersion:1,updatedAt:new Date(x.updatedAt).toISOString(),subscriptions,history,rates:{TWD:1,USD:rates.USD,JPY:rates.JPY,EUR:rates.EUR}};
+ return {schemaVersion:1,updatedAt:new Date(x.updatedAt).toISOString(),subscriptions,cards,history,rates:{TWD:1,USD:rates.USD,JPY:rates.JPY,EUR:rates.EUR}};
 }

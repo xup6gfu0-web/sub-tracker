@@ -22,10 +22,10 @@
  <div class="section-title"><div><p class="eyebrow"><span></span> MY SUBSCRIPTIONS / 01</p><h1 id="overview-title">我的<mark>訂閱費用</mark></h1><p class="sub">看清固定支出，把每一次續訂都放在掌握中。</p></div><button class="btn yellow" id="add">＋ 新增訂閱</button></div>
  <div class="card hero"><div><label for="filter">統計分類</label><select id="filter"></select><p class="hero-caption" id="total-caption">平均每月支出</p><p class="total" id="total">NT$0</p><p class="sub">以 TWD 計 · 使用中項目按設定匯率換算</p></div><div class="toggle" aria-label="金額期間"><button id="monthly" aria-pressed="true">每月</button><button id="annual" aria-pressed="false">每年</button></div></div>
  <div class="stats" id="stats"></div>
- <div class="overview-grid"><section class="card upcoming"><div class="minor-head"><h2>近期扣款</h2><span>接下來 30 天</span></div><div id="upcoming"></div><a href="#calendar">查看扣款月曆 →</a></section><section class="card listing"><div class="minor-head"><h2>所有訂閱</h2><span id="count"></span></div><div id="list"></div></section></div>
+ <div class="overview-grid"><section class="card upcoming"><div id="card-dues" hidden><div class="minor-head"><h2>卡費繳款截止</h2><span>接下來 30 天</span></div><div id="card-due-list"></div></div><div class="minor-head"><h2>近期扣款</h2><span>接下來 30 天</span></div><div id="upcoming"></div><a href="#calendar">查看扣款月曆 →</a></section><section class="card listing"><div class="minor-head"><h2>所有訂閱</h2><span id="count"></span></div><div id="list"></div></section></div>
 </section>
 <section id="calendar" class="view" hidden aria-labelledby="calendar-title">
- <div class="section-title"><div><p class="eyebrow"><span></span> BILLING CALENDAR / 02</p><h1 id="calendar-title">扣款<mark>月曆</mark></h1><p class="sub">預估扣款日期和金額，並非銀行交易紀錄。</p></div><button class="btn yellow" id="today-btn">回到本月</button></div>
+ <div class="section-title"><div><p class="eyebrow"><span></span> BILLING CALENDAR / 02</p><h1 id="calendar-title">扣款<mark>月曆</mark></h1><p class="sub">預估扣款日期和金額，並非銀行交易紀錄。💳 標示信用卡繳款截止日。</p></div><button class="btn yellow" id="today-btn">回到本月</button></div>
  <div class="card calendar-card"><div class="month-controls"><button class="btn icon-btn" id="prev-month" aria-label="上一個月">←</button><div><h2 id="current-month"></h2><p id="month-total" class="sub"></p></div><button class="btn icon-btn" id="next-month" aria-label="下一個月">→</button></div>
  <div class="calendar-grid" id="calendar-grid"></div></div>
 </section>
@@ -38,7 +38,8 @@
  <div class="settings-grid">
   <section class="card setting-card"><h2>Google 雲端同步</h2><p class="sub">使用私人 Drive 的應用程式資料夾。授權仍有效、網頁開啟且連上網路時，異動才會上傳。</p><form id="cloud-settings"><label for="client-id">Google OAuth Client ID</label><input id="client-id" maxlength="250" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"><label for="device-name">這台裝置的簡稱</label><input id="device-name" maxlength="36" placeholder="例：Windows 筆電"><button class="btn" type="submit">儲存設定</button></form><div class="row"><button class="btn blue" id="connect">連接 Google 雲端</button><button class="btn" id="sync">立即同步</button><button class="btn" id="disconnect" hidden>中斷連線</button></div><p class="sub status-note" id="cloud-note" aria-live="polite"></p></section>
   <section class="card setting-card"><h2>參考匯率</h2><p class="sub">每 1 單位外幣換多少台幣。預設值僅供估算，不會連動即時匯率。</p><form id="rates-form"><div class="fields triple" id="rates-inputs"></div><button class="btn yellow" type="submit">儲存匯率</button></form></section>
-  <section class="card setting-card"><h2>JSON 備份</h2><p class="sub">包含訂閱、異動記錄和匯率。匯入會取代目前資料，請先匯出備份。不要把備份上傳到 GitHub。</p><div class="row"><button class="btn yellow" id="export">匯出 JSON</button><button class="btn" id="import">匯入 JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></section>
+  <section class="card setting-card" id="cards-card"><h2>信用卡繳款日</h2><p class="sub">照帳單填結帳日和繳款截止日，不需要卡號。訂閱的付款管道選「信用卡」後，就能指定是哪一張。</p><div id="card-list"></div><form id="card-form"><label for="card-name">卡片名稱</label><input id="card-name" maxlength="40" required placeholder="例：玉山 Pi 卡" autocomplete="off"><div class="fields idem"><label>每月結帳日<select id="card-closing"></select></label><label>每月繳款截止日<select id="card-due"></select></label></div><p class="hint">結帳日當天以前的扣款算進這一期帳單。月份沒有那一天時，算在該月最後一天。</p><div class="row"><button class="btn yellow" type="submit" id="card-save">新增信用卡</button><button class="btn" type="button" id="card-cancel" hidden>取消編輯</button></div></form></section>
+  <section class="card setting-card"><h2>JSON 備份</h2><p class="sub">包含訂閱、信用卡繳款日、異動記錄和匯率。匯入會取代目前資料，請先匯出備份。不要把備份上傳到 GitHub。</p><div class="row"><button class="btn yellow" id="export">匯出 JSON</button><button class="btn" id="import">匯入 JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></section>
  </div>
 </section>
 </main>
@@ -51,6 +52,7 @@
  <div class="fields idem"><label>內建圖示<select name="icon"></select></label><label>圖示圖片網址（選填）<input name="image" type="url" maxlength="2048" placeholder="https://…"></label></div>
  <div class="fields triple"><label>每次扣款金額<input name="amount" type="number" min="0" max="1000000000" step="0.01" required inputmode="decimal"></label><label>幣別<select name="currency"></select></label><label>計費週期<select name="cycle"></select></label></div>
  <div class="fields idem"><label>起始日<input name="start" type="date" min="1900-01-01" max="2200-12-31" required></label><label>付款管道<select name="payment"></select></label></div>
+ <div id="card-row" hidden><label>哪一張信用卡<select name="cardId"></select></label><p class="hint" id="card-hint"></p></div>
  <label class="check"><input type="checkbox" name="trial" role="switch"> 有免費試用期</label>
  <label id="trial-row" hidden>試用後首次扣款日<input name="trialEnd" type="date" min="1900-01-01" max="2200-12-31"></label>
  <label>退訂連結（選填）<input name="cancel" type="url" maxlength="2048" placeholder="https://…"></label>
